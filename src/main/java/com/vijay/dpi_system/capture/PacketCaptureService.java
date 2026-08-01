@@ -1,5 +1,6 @@
 package com.vijay.dpi_system.capture;
 
+import com.vijay.dpi_system.parser.PacketParser;
 import org.pcap4j.core.*;
 
 import java.util.List;
@@ -9,13 +10,20 @@ import java.util.List;
  * capturing packets in promiscuous mode, handing each one to
  * PacketListenerImpl as it arrives.
  *
- * Run this on a real network interface, or point it at a .pcap file
- * later on if you want repeatable test data instead of live traffic.
+ * Owns a single shared PacketParser instance so its FlowTracker can
+ * be accessed from outside the capture loop (e.g. for periodic
+ * flow table snapshots on another thread).
  */
 public class PacketCaptureService {
 
     private static final int SNAPLEN = 65536;        // max bytes captured per packet
     private static final int READ_TIMEOUT_MS = 10;   // pcap read timeout
+
+    private final PacketParser packetParser = new PacketParser();
+
+    public PacketParser getPacketParser() {
+        return packetParser;
+    }
 
     /**
      * Lists all available network interfaces so you can pick the
@@ -96,7 +104,7 @@ public class PacketCaptureService {
                 READ_TIMEOUT_MS
         );
 
-        PacketListenerImpl listener = new PacketListenerImpl();
+        PacketListenerImpl listener = new PacketListenerImpl(packetParser);
 
         System.out.println("Starting capture on: " + nif.getName()
                 + " (" + nif.getDescription() + ")");
