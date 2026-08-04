@@ -5,17 +5,20 @@ import com.vijay.dpi_system.flow.FlowTracker;
 import com.vijay.dpi_system.parser.PacketParser;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.util.Timer;
 import java.util.TimerTask;
 
 @SpringBootApplication
+@EnableScheduling
 public class DpiSystemApplication {
 
     public static void main(String[] args) throws Exception {
-        SpringApplication.run(DpiSystemApplication.class, args);
+        ConfigurableApplicationContext context = SpringApplication.run(DpiSystemApplication.class, args);
 
-        PacketCaptureService captureService = new PacketCaptureService();
+        PacketCaptureService captureService = context.getBean(PacketCaptureService.class);
         captureService.listInterfaces();
 
         // PacketParser owns the FlowTracker internally - grab a reference
@@ -28,7 +31,7 @@ public class DpiSystemApplication {
             try {
                 captureService.startCaptureByIndex(3, -1); // replace 3 with your adapter's index
             } catch (Exception e) {
-                e.printStackTrace();
+                System.out.println("[CaptureThread] Interface 3 not captured (offline or invalid index): " + e.getMessage());
             }
         });
         captureThread.setDaemon(true);

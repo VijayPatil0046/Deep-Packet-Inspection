@@ -1,7 +1,10 @@
 package com.vijay.dpi_system.capture;
 
 import com.vijay.dpi_system.parser.PacketParser;
+import com.vijay.dpi_system.persistence.service.AlertService;
+import com.vijay.dpi_system.persistence.service.FlowSummaryService;
 import org.pcap4j.core.*;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 
@@ -10,16 +13,25 @@ import java.util.List;
  * capturing packets in promiscuous mode, handing each one to
  * PacketListenerImpl as it arrives.
  *
- * Owns a single shared PacketParser instance so its FlowTracker can
- * be accessed from outside the capture loop (e.g. for periodic
- * flow table snapshots on another thread).
+ * Managed as a Spring Service with full access to Rule Engine and persistence services.
  */
+@Service
 public class PacketCaptureService {
 
     private static final int SNAPLEN = 65536;        // max bytes captured per packet
     private static final int READ_TIMEOUT_MS = 10;   // pcap read timeout
 
-    private final PacketParser packetParser = new PacketParser();
+    private final PacketParser packetParser;
+
+    public PacketCaptureService(AlertService alertService, FlowSummaryService flowSummaryService) {
+        this.packetParser = new PacketParser();
+        this.packetParser.setAlertService(alertService);
+        this.packetParser.setFlowSummaryService(flowSummaryService);
+    }
+
+    public PacketCaptureService() {
+        this.packetParser = new PacketParser();
+    }
 
     public PacketParser getPacketParser() {
         return packetParser;

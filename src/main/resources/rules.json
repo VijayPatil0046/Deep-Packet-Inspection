@@ -1,0 +1,75 @@
+[
+  {
+    "id": "RULE-001",
+    "name": "Suspicious SNI Hostname",
+    "description": "Alerts when an encrypted TLS session targets untrusted SNI hostnames",
+    "severity": "HIGH",
+    "enabled": true,
+    "conditions": [
+      {
+        "field": "sniHost",
+        "operator": "CONTAINS",
+        "value": "example.com"
+      }
+    ],
+    "actions": [
+      {
+        "type": "ALERT",
+        "parameters": {}
+      },
+      {
+        "type": "BLOCK_SIMULATION",
+        "parameters": {}
+      }
+    ]
+  },
+  {
+    "id": "RULE-002",
+    "name": "Non-Standard HTTP Port",
+    "description": "Detects HTTP protocol signature running over unusual ports",
+    "severity": "MEDIUM",
+    "enabled": true,
+    "conditions": [
+      {
+        "field": "classifiedProtocol",
+        "operator": "EQUALS",
+        "value": "HTTP"
+      },
+      {
+        "field": "dstPort",
+        "operator": "NOT_EQUALS",
+        "value": "80"
+      }
+    ],
+    "actions": [
+      {
+        "type": "ALERT",
+        "parameters": {}
+      },
+      {
+        "type": "LOG",
+        "parameters": {}
+      }
+    ]
+  },
+  {
+    "id": "RULE-003",
+    "name": "High Byte Volume Flow",
+    "description": "Alerts on any network flow transferring more than 1MB payload",
+    "severity": "LOW",
+    "enabled": true,
+    "conditions": [
+      {
+        "field": "byteCount",
+        "operator": "GREATER_THAN",
+        "value": "100000"
+      }
+    ],
+    "actions": [
+      {
+        "type": "LOG",
+        "parameters": {}
+      }
+    ]
+  }
+]
