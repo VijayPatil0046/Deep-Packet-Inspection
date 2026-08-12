@@ -28,8 +28,8 @@ import java.util.List;
  * Phase 3: feeds every parsed packet into the FlowTracker, and feeds
  * TCP segments into the TcpStreamReassembler.
  * Phase 4: classifies reassembled bytes by signature vs port guess.
- * Phase 5: when a reassembled chunk is a TLS ClientHello, extracts
- * the SNI hostname - the plaintext part of an otherwise encrypted handshake.
+ * Phase 5: extracts SNI hostname using dual-pass inspection on both reassembled
+ * TCP streams and raw segment payloads.
  * Phase 6: evaluates packet flow context against the modular Rule Engine
  * and persists alerts and flow summaries to the database.
  */
@@ -53,9 +53,6 @@ public class PacketParser {
 
     public PacketParser(RuleEngine ruleEngine, AlertService alertService, FlowSummaryService flowSummaryService) {
         this();
-        if (ruleEngine != null) {
-            // Use custom rule engine instance if provided
-        }
         this.alertService = alertService;
         this.flowSummaryService = flowSummaryService;
     }
@@ -75,7 +72,6 @@ public class PacketParser {
 
         IpV4Packet ipPacket = packet.get(IpV4Packet.class);
 
-        // No IP layer at all (e.g. ARP) - nothing to parse yet, skip for now
         if (ipPacket == null) {
             return;
         }
@@ -101,21 +97,31 @@ public class PacketParser {
                     tcpPacket.getPayload() != null ? tcpPacket.getPayload().length() : 0
             );
 
-            // Phase 3: feed this segment into the reassembler for its direction
+            byte[] rawPayload = (tcpPacket.getPayload() != null) ? tcpPacket.getPayload().getRawData() : new byte[0];
+
+            // Reassemble TCP segment
             byte[] reassembled = tcpReassembler.handleSegment(
                     tcpPacket, parsed.getSrcIp(), parsed.getDstIp()
             );
 
-            if (reassembled.length > 0) {
-                // Phase 4: classify reassembled bytes
+            byte[] bytesToInspect = (reassembled != null && reassembled.length > 0) ? reassembled : rawPayload;
+
+            if (bytesToInspect.length > 0) {
+                // Classify payload
                 ClassificationResult result = protocolClassifier.classify(
-                        reassembled, parsed.getSrcPort(), parsed.getDstPort()
+                        bytesToInspect, parsed.getSrcPort(), parsed.getDstPort()
                 );
                 classifiedProtocol = result.getDetectedProtocol();
                 PacketPrinter.printClassification(parsed, result);
 
-                // Phase 5: if this looks like a TLS ClientHello, pull out the SNI
-                sni = TlsClientHelloParser.extractSNI(reassembled);
+                // Try SNI extraction from primary bytes (reassembled or raw)
+                sni = TlsClientHelloParser.extractSNI(bytesToInspect);
+
+                // Fallback: If reassembled was empty or didn't yield SNI, try raw payload directly
+                if (sni == null && rawPayload.length > 0 && bytesToInspect != rawPayload) {
+                    sni = TlsClientHelloParser.extractSNI(rawPayload);
+                }
+
                 if (sni != null) {
                     FlowKey flowKey = new FlowKey(
                             parsed.getSrcIp(), parsed.getSrcPort(),
@@ -123,7 +129,7 @@ public class PacketParser {
                             parsed.getProtocol()
                     );
                     if (sniTracker.recordIfNew(flowKey, sni)) {
-                        System.out.println("  [SNI] " + parsed.getSrcIp() + ":" + parsed.getSrcPort()
+                        System.out.println("  [SNI EXTRACTED] " + parsed.getSrcIp() + ":" + parsed.getSrcPort()
                                 + " -> " + parsed.getDstIp() + ":" + parsed.getDstPort()
                                 + " | hostname=" + sni);
                     }
@@ -139,7 +145,6 @@ public class PacketParser {
                     udpPacket.getPayload() != null ? udpPacket.getPayload().length() : 0
             );
         } else {
-            // IP packet without TCP/UDP on top (e.g. ICMP) - still worth logging
             parsed.setProtocol("OTHER");
             parsed.setSrcPort(0);
             parsed.setDstPort(0);
@@ -148,7 +153,7 @@ public class PacketParser {
             );
         }
 
-        // Phase 3: record this packet against its flow
+        // Record flow stats
         flowTracker.record(parsed);
 
         FlowKey currentFlowKey = new FlowKey(
@@ -162,7 +167,7 @@ public class PacketParser {
             sni = sniTracker.getHostname(currentFlowKey);
         }
 
-        // Phase 6: Evaluate Rule Engine with all extracted metadata
+        // Evaluate Rule Engine
         RuleEvaluationContext evalContext = RuleEvaluationContext.builder()
                 .packet(parsed)
                 .flowKey(currentFlowKey)

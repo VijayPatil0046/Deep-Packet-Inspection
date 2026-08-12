@@ -3,15 +3,12 @@ package com.vijay.dpi_system.tls;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Parses a TLS ClientHello message to extract the SNI (Server Name
- * Indication) hostname - the one piece of the handshake that is
- * still sent in plaintext, even over an otherwise fully encrypted
- * connection.
+ * Parses TLS ClientHello messages to extract the SNI (Server Name Indication) hostname.
  *
- * All parsing is defensive: TCP reassembly may hand us an incomplete
- * or malformed ClientHello (e.g. split across more segments than
- * we've buffered yet), so every read is bounds-checked and any
- * failure returns null rather than throwing.
+ * Designed with robust, tolerant parsing:
+ * - Scans leading bytes for TLS Handshake signature (0x16 0x03 ... 0x01)
+ * - Tolerates truncated tail extensions so SNI (which appears early in extension block) is extracted
+ * - Handles both reassembled streams and raw TCP segment payloads safely without throwing exceptions.
  */
 public class TlsClientHelloParser {
 
@@ -21,63 +18,73 @@ public class TlsClientHelloParser {
     private static final int SNI_ENTRY_TYPE_HOSTNAME = 0x00;
 
     /**
-     * Attempts to extract the SNI hostname from a byte buffer that
-     * is expected to start with a TLS record containing a ClientHello.
-     * Returns null if this isn't a ClientHello, or if no SNI extension
-     * is present, or if the buffer is too short/malformed to parse safely.
+     * Extracts the SNI hostname from a byte array containing a TLS ClientHello.
+     *
+     * @param data Payload byte array
+     * @return SNI hostname string if present and valid, null otherwise.
      */
     public static String extractSNI(byte[] data) {
+        if (data == null || data.length < 9) {
+            return null;
+        }
+
+        // Scan for starting position of TLS Record Header (0x16 0x03)
+        int recordStart = -1;
+        int maxScan = Math.min(data.length - 9, 64);
+        for (int i = 0; i <= maxScan; i++) {
+            if ((data[i] & 0xFF) == CONTENT_TYPE_HANDSHAKE && (data[i + 1] & 0xFF) == 0x03) {
+                // Verify handshake type ClientHello (0x01) at offset i + 5
+                if (i + 5 < data.length && (data[i + 5] & 0xFF) == HANDSHAKE_TYPE_CLIENT_HELLO) {
+                    recordStart = i;
+                    break;
+                }
+            }
+        }
+
+        if (recordStart == -1) {
+            return null;
+        }
+
         try {
-            if (data == null || data.length < 6) {
-                return null;
-            }
+            int pos = recordStart + 5; // Skip TLS Record Header (5 bytes)
 
-            int contentType = data[0] & 0xFF;
-            if (contentType != CONTENT_TYPE_HANDSHAKE) {
-                return null;
-            }
-
-            int handshakeType = data[5] & 0xFF;
+            // Handshake header: Type (1 byte) + Length (3 bytes)
+            int handshakeType = data[pos] & 0xFF;
             if (handshakeType != HANDSHAKE_TYPE_CLIENT_HELLO) {
                 return null;
             }
+            pos += 4; // Skip Handshake Header
 
-            // Record header (5 bytes) + handshake header (4 bytes) = offset 9
-            int pos = 9;
-
-            // Client version (2 bytes) + random (32 bytes)
+            // Client Version (2 bytes) + Random (32 bytes)
             pos += 2 + 32;
             if (pos >= data.length) return null;
 
-            // Session ID: 1-byte length prefix, then that many bytes
+            // Session ID (1 byte length prefix)
             int sessionIdLen = data[pos] & 0xFF;
             pos += 1 + sessionIdLen;
             if (pos + 2 > data.length) return null;
 
-            // Cipher suites: 2-byte length prefix, then that many bytes
+            // Cipher Suites (2 bytes length prefix)
             int cipherSuitesLen = readUint16(data, pos);
             pos += 2 + cipherSuitesLen;
             if (pos + 1 > data.length) return null;
 
-            // Compression methods: 1-byte length prefix, then that many bytes
+            // Compression Methods (1 byte length prefix)
             int compressionMethodsLen = data[pos] & 0xFF;
             pos += 1 + compressionMethodsLen;
             if (pos + 2 > data.length) return null;
 
-            // Extensions block: 2-byte total length, then a sequence of extensions
+            // Extensions Block (2 bytes length prefix)
             int extensionsLen = readUint16(data, pos);
             pos += 2;
-            int extensionsEnd = pos + extensionsLen;
-            if (extensionsEnd > data.length) return null;
+
+            // Use Math.min so we don't abort if tail extensions are truncated in a single segment
+            int extensionsEnd = Math.min(pos + extensionsLen, data.length);
 
             while (pos + 4 <= extensionsEnd) {
                 int extType = readUint16(data, pos);
                 int extLen = readUint16(data, pos + 2);
                 int extDataStart = pos + 4;
-
-                if (extDataStart + extLen > data.length) {
-                    return null; // extension body runs past what we have
-                }
 
                 if (extType == EXTENSION_TYPE_SNI) {
                     return parseSniExtension(data, extDataStart, extLen);
@@ -86,36 +93,50 @@ public class TlsClientHelloParser {
                 pos = extDataStart + extLen;
             }
 
-            return null; // no SNI extension present in this ClientHello
+            return null;
 
         } catch (Exception e) {
-            // Any unexpected slicing issue - treat as "couldn't parse", not a crash
             return null;
         }
     }
 
     private static String parseSniExtension(byte[] data, int start, int len) {
-        if (len < 5) return null;
-
-        int pos = start;
-        // server_name_list length (2 bytes) - not needed beyond bounds checking
-        pos += 2;
-
-        int entryType = data[pos] & 0xFF;
-        pos += 1;
-        if (entryType != SNI_ENTRY_TYPE_HOSTNAME) {
-            return null; // not a hostname entry (SNI spec allows other types, unused in practice)
+        if (start + len > data.length || len < 5) {
+            return null;
         }
 
+        int pos = start;
+        // Server Name List Length (2 bytes)
+        pos += 2;
+
+        if (pos >= data.length) return null;
+        int entryType = data[pos] & 0xFF;
+        pos += 1;
+
+        if (entryType != SNI_ENTRY_TYPE_HOSTNAME) {
+            return null;
+        }
+
+        if (pos + 2 > data.length) return null;
         int hostnameLen = readUint16(data, pos);
         pos += 2;
 
-        if (pos + hostnameLen > data.length) return null;
+        if (pos + hostnameLen > data.length || hostnameLen <= 0) {
+            return null;
+        }
 
-        return new String(data, pos, hostnameLen, StandardCharsets.US_ASCII);
+        String hostname = new String(data, pos, hostnameLen, StandardCharsets.US_ASCII).trim();
+        return isValidHostname(hostname) ? hostname : null;
+    }
+
+    private static boolean isValidHostname(String host) {
+        if (host == null || host.isEmpty() || host.length() > 255) return false;
+        // Simple valid hostname check (contains a dot or valid domain characters)
+        return host.matches("^[a-zA-Z0-9.-]+$");
     }
 
     private static int readUint16(byte[] data, int offset) {
+        if (offset + 1 >= data.length) return 0;
         return ((data[offset] & 0xFF) << 8) | (data[offset + 1] & 0xFF);
     }
 }

@@ -140,7 +140,25 @@ public class DpiDashboardController {
         summary.put("topTalkers", topTalkers);
         summary.put("sniHostnames", sniList);
         summary.put("ruleMatches", ruleMatchCounts);
+        summary.put("activeInterfaceIndex", captureService.getActiveInterfaceIndex());
+        summary.put("activeInterfaceName", captureService.getActiveInterfaceName());
 
         return ResponseEntity.ok(summary);
+    }
+
+    /**
+     * Lists all available network interfaces detected on the host system.
+     */
+    @GetMapping("/interfaces")
+    public ResponseEntity<Map<String, Object>> getInterfaces() {
+        Map<String, Object> resp = new HashMap<>();
+        try {
+            resp.put("activeInterfaceIndex", captureService.getActiveInterfaceIndex());
+            resp.put("activeInterfaceName", captureService.getActiveInterfaceName());
+            resp.put("interfaces", captureService.getAvailableInterfaces());
+        } catch (Exception e) {
+            resp.put("error", e.getMessage());
+        }
+        return ResponseEntity.ok(resp);
     }
 }

@@ -554,6 +554,9 @@
                     document.getElementById('kpiTotalPackets').innerText = (data.totalPackets || 0).toLocaleString();
                     document.getElementById('kpiTotalBytes').innerText = formatBytes(data.totalBytes || 0);
                     document.getElementById('kpiTotalAlerts').innerText = data.totalAlerts || 0;
+                    if (data.activeInterfaceName) {
+                        document.getElementById('connStatus').innerText = 'LIVE [' + data.activeInterfaceIndex + ']: ' + data.activeInterfaceName;
+                    }
 
                     // Update Charts
                     if (data.protocolDistribution) {
